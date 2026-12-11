@@ -17,7 +17,7 @@ jobs:
 
     defaults:
       run:
-        working-directory: prayfirst (2)/android
+        working-directory: "prayfirst (2)/android"
 
     steps:
       - name: Checkout repository
@@ -28,16 +28,114 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: "prayfirst (2)/android/**/*.gradle*"
 
-      - name: Build Debug APK
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Restore persistent debug keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PRAYFIRST_DEBUG_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Keystore Base64 secret is missing."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/prayfirst-debug.keystore"
+          test -s "$RUNNER_TEMP/prayfirst-debug.keystore"
+
+      - name: Verify restored debug keystore certificate
+        env:
+          PRAYFIRST_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.PRAYFIRST_DEBUG_KEYSTORE_PASSWORD }}
+          PRAYFIRST_DEBUG_KEY_ALIAS: ${{ secrets.PRAYFIRST_DEBUG_KEY_ALIAS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          KEYSTORE="$RUNNER_TEMP/prayfirst-debug.keystore"
+
+          expected_sha1="2056fbafb3cfbe8743baa87ff5879808c6b9c731"
+          expected_sha256="519d0cded0f5979c68bad2a71148a029112c4391667490d7c884a49947d776c9"
+
+          if [ -z "$PRAYFIRST_DEBUG_KEYSTORE_PASSWORD" ] || [ -z "$PRAYFIRST_DEBUG_KEY_ALIAS" ]; then
+            echo "::error::Keystore password or alias secret is missing."
+            exit 1
+          fi
+
+          ks_info=$(keytool -J-Duser.language=en -J-Duser.country=US -list -v \
+            -storetype PKCS12 \
+            -keystore "$KEYSTORE" \
+            -alias "$PRAYFIRST_DEBUG_KEY_ALIAS" \
+            -storepass "$PRAYFIRST_DEBUG_KEYSTORE_PASSWORD")
+
+          ks_sha1=$(printf '%s\n' "$ks_info" | sed -n 's/^[[:space:]]*SHA1:[[:space:]]*//p' | head -n 1 | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          ks_sha256=$(printf '%s\n' "$ks_info" | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1 | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+
+          echo "SHA-1: $ks_sha1"
+          echo "SHA-256: $ks_sha256"
+
+          if [ "$ks_sha1" != "$expected_sha1" ] || [ "$ks_sha256" != "$expected_sha256" ]; then
+            echo "::error::Persistent keystore fingerprint mismatch."
+            exit 1
+          fi
+
+          echo "Persistent debug keystore certificate verified successfully."
+
+      - name: Run Android unit tests
+        env:
+          PRAYFIRST_REQUIRE_DEBUG_SIGNING: 'true'
+          PRAYFIRST_DEBUG_KEYSTORE_PATH: ${{ runner.temp }}/prayfirst-debug.keystore
+          PRAYFIRST_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.PRAYFIRST_DEBUG_KEYSTORE_PASSWORD }}
+          PRAYFIRST_DEBUG_KEY_ALIAS: ${{ secrets.PRAYFIRST_DEBUG_KEY_ALIAS }}
+          PRAYFIRST_DEBUG_KEY_PASSWORD: ${{ secrets.PRAYFIRST_DEBUG_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Build Debug APK
+        env:
+          PRAYFIRST_REQUIRE_DEBUG_SIGNING: 'true'
+          PRAYFIRST_DEBUG_KEYSTORE_PATH: ${{ runner.temp }}/prayfirst-debug.keystore
+          PRAYFIRST_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.PRAYFIRST_DEBUG_KEYSTORE_PASSWORD }}
+          PRAYFIRST_DEBUG_KEY_ALIAS: ${{ secrets.PRAYFIRST_DEBUG_KEY_ALIAS }}
+          PRAYFIRST_DEBUG_KEY_PASSWORD: ${{ secrets.PRAYFIRST_DEBUG_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Verify APK certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+
+          if [ ! -s "$APK" ]; then
+            echo "::error::APK not found."
+            exit 1
+          fi
+
+          "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/apk-certs.txt"
+
+          grep -qi "20:56:FB:AF:B3:CF:BE:87:43:BA:A8:7F:F5:87:98:08:C6:B9:C7:31" "$RUNNER_TEMP/apk-certs.txt"
+          grep -qi "51:9D:0C:DE:D0:F5:97:9C:68:BA:D2:A7:11:48:A0:29:11:2C:43:91:66:74:90:D7:C8:84:A4:99:47:D7:76:C9" "$RUNNER_TEMP/apk-certs.txt"
+
+          echo "APK signing certificate verified successfully."
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: PrayFirst-Debug-APK
-          path: prayfirst (2)/android/app/build/outputs/apk/debug/app-debug.apk
+          path: "prayfirst (2)/android/app/build/outputs/apk/debug/app-debug.apk"
           if-no-files-found: error
           retention-days: 14
+
+      - name: Clean up keystore
+        if: always()
+        working-directory: .
+        run: rm -f "$RUNNER_TEMP/prayfirst-debug.keystore"
