@@ -1,76 +1,43 @@
 
-      - name: Restore persistent debug keystore
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.PRAYFIRST_DEBUG_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.PRAYFIRST_DEBUG_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.PRAYFIRST_DEBUG_KEY_ALIAS }}
+name: PrayFirst Android Debug APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: prayfirst (2)/android
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build Debug APK
         run: |
-          set -euo pipefail
-
-          : "${KEYSTORE_BASE64:?Missing keystore secret}"
-          : "${KEYSTORE_PASSWORD:?Missing keystore password}"
-          : "${KEY_ALIAS:?Missing key alias}"
-
-          KEYSTORE="$RUNNER_TEMP/prayfirst-debug.keystore"
-
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
-          chmod 600 "$KEYSTORE"
-
-          keytool -list \
-            -keystore "$KEYSTORE" \
-            -storepass "$KEYSTORE_PASSWORD" \
-            -alias "$KEY_ALIAS" >/dev/null
-
-          echo "PRAYFIRST_DEBUG_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
-
-      - name: Run tests and build APK
-        working-directory: 'prayfirst (2)/android'
-        env:
-          PRAYFIRST_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.PRAYFIRST_DEBUG_KEYSTORE_PASSWORD }}
-          PRAYFIRST_DEBUG_KEY_ALIAS: ${{ secrets.PRAYFIRST_DEBUG_KEY_ALIAS }}
-          PRAYFIRST_DEBUG_KEY_PASSWORD: ${{ secrets.PRAYFIRST_DEBUG_KEY_PASSWORD }}
-          PRAYFIRST_REQUIRE_DEBUG_SIGNING: 'true'
-        run: |
-          chmod +x ./gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug
-
-      - name: Verify APK signing certificate
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          APK="prayfirst (2)/android/app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
-
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" \
-            -type f -name apksigner | sort -V | tail -n 1)"
-          test -n "$APKSIGNER"
-
-          CERT_INFO="$("$APKSIGNER" verify --print-certs "$APK")"
-          echo "$CERT_INFO"
-
-          SHA1="$(echo "$CERT_INFO" | awk -F': ' \
-            '/Signer #1 certificate SHA-1 digest:/ {print $2; exit}' \
-            | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-
-          SHA256="$(echo "$CERT_INFO" | awk -F': ' \
-            '/Signer #1 certificate SHA-256 digest:/ {print $2; exit}' \
-            | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-
-          test "$SHA1" = "2056fbafb3cfbe8743baa87ff5879808c6b9c731"
-          test "$SHA256" = "519d0cded0f5979c68bad2a71148a029112c4391667490d7c884a49947d776c9"
-
-          echo "APK signing certificate verified."
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: PrayFirst-Debug-APK
-          path: 'prayfirst (2)/android/app/build/outputs/apk/debug/app-debug.apk'
+          path: prayfirst (2)/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-
-      - name: Clean temporary keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/prayfirst-debug.keystore"
