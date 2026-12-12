@@ -18,6 +18,9 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Decode persistent debug keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.PRAYFIRST_DEBUG_KEYSTORE_BASE64 }}
@@ -27,6 +30,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/prayfirst-signing"
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/prayfirst-signing/prayfirst-debug.keystore"
+
           keytool -list -v \
             -keystore "$RUNNER_TEMP/prayfirst-signing/prayfirst-debug.keystore" \
             -storetype PKCS12 \
