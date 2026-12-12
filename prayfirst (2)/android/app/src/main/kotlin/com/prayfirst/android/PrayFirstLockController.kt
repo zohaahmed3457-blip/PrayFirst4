@@ -1,3 +1,4 @@
+
 package com.prayfirst.android
 
 import java.time.Instant
@@ -206,17 +207,30 @@ class PrayFirstLockController(
 
         for (window in schedule.windows) {
             val compositeKey = completionCompositeKey(schedule.scheduleDateKey, window.key)
-            if (window.completed) {
-                locallyCompletedKeys.add(compositeKey)
-                locallyMissedKeys.remove(compositeKey)
-            } else if (window.missed) {
-                locallyMissedKeys.add(compositeKey)
-                locallyCompletedKeys.remove(compositeKey)
-            } else {
-                if (!normalizedPendingComp.contains(compositeKey)) {
+
+            when {
+                normalizedPendingMissed.contains(compositeKey) -> {
+                    locallyMissedKeys.add(compositeKey)
                     locallyCompletedKeys.remove(compositeKey)
                 }
-                if (!normalizedPendingMissed.contains(compositeKey)) {
+
+                normalizedPendingComp.contains(compositeKey) -> {
+                    locallyCompletedKeys.add(compositeKey)
+                    locallyMissedKeys.remove(compositeKey)
+                }
+
+                window.missed -> {
+                    locallyMissedKeys.add(compositeKey)
+                    locallyCompletedKeys.remove(compositeKey)
+                }
+
+                window.completed -> {
+                    locallyCompletedKeys.add(compositeKey)
+                    locallyMissedKeys.remove(compositeKey)
+                }
+
+                else -> {
+                    locallyCompletedKeys.remove(compositeKey)
                     locallyMissedKeys.remove(compositeKey)
                 }
             }
